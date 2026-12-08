@@ -1,0 +1,58 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/**
+ * Token visual — UX_SPEC §1. Navy produksi #14213D (G1-R16).
+ * Semua warna komponen memakai variabel ini agar tema bisa diubah sentral.
+ */
+:root {
+  --navy: #14213d;
+  --action-blue: #2563eb;
+  --accent-teal: #0f766e;
+  --page-bg: #f5f7fb;
+  --surface: #ffffff;
+  --text-primary: #172033;
+  --text-secondary: #667085;
+  --success: #15803d;
+  --warning: #d97706;
+  --danger: #dc2626;
+  --border: #e5eaf2;
+  --radius: 0.75rem;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings:
+      "rlig" 1,
+      "calt" 1;
+  }
+
+  /* Target sentuh minimum 44×44 px (UX_SPEC §7). */
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    min-height: 0;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--action-blue);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

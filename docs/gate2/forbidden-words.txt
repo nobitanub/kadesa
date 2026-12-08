@@ -1,0 +1,77 @@
+# Daftar Kata Terlarang — Kadesa Gate 2 (A5)
+# Pelaksanaan T-13 (A5 Gate 1 §4.3 butir 2) + gate2-security.md §5.
+# Format: satu pola per baris. Baris diawali "#" adalah komentar.
+# Kategori: HARD = CI merah bila ditemukan di kode / string UI / migrasi / seed.
+#           REVIEW = ditinjau manual (konteks sah dimungkinkan, wajib dicatat).
+#           CONTEXT = hanya boleh di dokumen legal / syarat layanan yang disetujui
+#                     legal review, bukan di UI operasional.
+# Pengecualian hanya lewat PR yang di-review A5/A10, dengan alasan tertulis.
+# Daftar ini wajib masuk QA Test Plan (bukan grep ad-hoc) dan dijalankan di CI
+# tiap PR dan tiap rilis, serta oleh QA tiap rilis.
+#
+# --- A. Skor / dukungan politik (HARD) ---
+dukungan
+skor dukungan
+pantau dukungan
+target dukungan
+dukung sekarang
+dukung Sekarang
+persen dukungan
+dukungan warga
+tren dukungan
+dukungan %
+target dukungan 78%
+skor persuasi
+skor politik
+# --- B. Voting / pemilu (HARD di UI; CONTEXT hanya di dokumen legal) ---
+voting
+pilkada
+pemungutan suara
+penghitungan suara
+kotak suara
+surat suara
+# --- C. Profiling / microtargeting / inferensi (HARD) ---
+profiling
+microtargeting
+micro-targeting
+preferensi politik
+inferensi politik
+propaganda
+psikografis
+psychographic
+persuasi politik
+optimasi propaganda
+rekomendasi pesan persuasi
+# --- D. Klaim resmi / menyesatkan (HARD) ---
+Terverifikasi
+# (badge "Terverifikasi" dilarang untuk data demo/contoh; klaim data resmi
+#  pemerintah juga dilarang — lihat MASTER §8)
+# --- E. Istilah pemilu lain (CONTEXT — hanya dokumen legal / penafian) ---
+KPU
+Bupati
+# Catatan: "Bupati" / "KPU" / "Pilkada" hanya boleh muncul di dokumen legal /
+# syarat layanan / teks penafian yang disetujui legal review (mis. penafian
+# "bukan sistem resmi"), bukan di UI operasional, label, atau agregasi.
+# --- F. Billing di dashboard operasional (REVIEW) ---
+# Harga / paket / langganan TIDAK BOLEH tampil di dashboard operasional
+# (hanya di halaman billing). Pola di bawah ini REVIEW bila muncul di luar
+# konteks billing:
+harga paket
+beli paket
+langganan saya
+checkout
+# --- G. Nama / tempat fiktif demo yang tidak boleh muncul di produksi (HARD) ---
+Budi Santoso
+Nusantara Jaya
+27 November 2026
+# (tanggal 27 November 2026 adalah tanggal contoh demo; tanggal nyata
+#  Pilkada tidak boleh dipakai sebagai label / framing di UI produksi)
+#
+# --- Pengecualian sempit yang tercatat (bukan pelanggaran) ---
+# 1. "harga" sebagai kata dalam judul tugas buatan pengguna (mis. seed lama
+#    "Minta penawaran harga paving blok") — bukan UI harga/billing. (Gate 1 R-18)
+# 2. "dukungan teknis" / "saluran dukungan pelanggan" di halaman bantuan —
+#    frasa non-politik yang sah; bila dipakai, catat di QA Test Plan.
+#    Bila ragu, pakai "bantuan teknis".
+# 3. "Bupati" / "KPU" / "Pilkada" di dokumen legal / syarat layanan /
+#    teks penafian yang disetujui legal review — bukan di UI operasional.

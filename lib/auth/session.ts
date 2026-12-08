@@ -1,0 +1,22 @@
+import type { User } from "@supabase/supabase-js";
+import { createClient } from "@/lib/supabase/server";
+
+/**
+ * Sesi pengguna saat ini (server-side, dari cookie — bukan dari payload).
+ * `workspace_id`/role/actor TIDAK PERNAH dipercaya dari payload client
+ * (ADR 0003): keanggotaan selalu di-resolve server-side dari sesi.
+ */
+export async function getCurrentUser(): Promise<User | null> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  return user;
+}
+
+/** Seperti getCurrentUser, tapi melempar bila belum login. */
+export async function requireUser(): Promise<User> {
+  const user = await getCurrentUser();
+  if (!user) throw new Error("UNAUTHENTICATED");
+  return user;
+}
