@@ -1,0 +1,49 @@
+# CI dasar Kadesa (Gate 2) — pemeriksaan saja, TANPA deploy, TANPA secret.
+# Vercel deploy adalah Gate 6, bukan di sini.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install, typecheck, lint, test
+        # Scaffold aplikasi (package.json) digabung terpisah di Gate 2;
+        # sampai ada, CI lolos sebagai pemeriksaan repo dasar.
+        run: |
+          if [ -f package.json ]; then
+            npm ci
+            npm run typecheck --if-present
+            npm run lint --if-present
+            npm run test --if-present
+          else
+            echo "package.json belum ada (scaffold Gate 2 belum digabung) — pemeriksaan repo dasar lolos."
+            test -f README.md
+            test -f LICENSE
+            test -f .gitignore
+          fi
+
+      # F-11 (QA Gate 2): batas modul (ADR 0002), build produksi, dan grep
+      # kata terlarang / banned-field (banned-fields.md §3.2, tiap PR/rilis).
+      # Dijalankan setelah test supaya kegagalan di sini terbaca terpisah.
+      - name: Boundaries, forbidden words, build
+        if: hashFiles('package.json') != ''
+        run: |
+          npm run check:boundaries
+          npm run check:forbidden-words
+          npm run build
