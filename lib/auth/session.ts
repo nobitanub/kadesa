@@ -20,3 +20,13 @@ export async function requireUser(): Promise<User> {
   if (!user) throw new Error("UNAUTHENTICATED");
   return user;
 }
+
+/**
+ * AAL2 (G3-R20): dipakai aksi operator billing + S18. Mengembalikan true
+ * bila sesi saat ini sudah MFA (assurance level aal2).
+ */
+export async function requireAal2(): Promise<void> {
+  const supabase = await createClient();
+  const { data } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+  if (data?.currentLevel !== "aal2") throw new Error("FORBIDDEN");
+}

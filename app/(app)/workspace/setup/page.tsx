@@ -1,4 +1,5 @@
 import { WorkspaceSetupForm } from "@/components/auth/workspace-setup-form";
+import { SetupProgress } from "@/components/candidate/setup-progress";
 import {
   Card,
   CardContent,
@@ -22,6 +23,7 @@ export default function WorkspaceSetupPage() {
           calon dan tim intinya.
         </p>
       </header>
+      <SetupProgress current={1} hasEntitlement={false} />
       <Card>
         <CardHeader>
           <CardTitle>Nama workspace</CardTitle>

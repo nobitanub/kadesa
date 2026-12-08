@@ -16,19 +16,33 @@ import {
  *    mengarang pengiriman: `loadQueue` mengembalikan [] bila gagal dibuka/
  *    dibaca (data tetap utuh di IndexedDB), `saveQueue` menolak (reject)
  *    bila tulis gagal supaya pemanggil tahu tulis tidak terjadi.
+ *  - DB v2 (Gate 3): tambah store mirror (`local_mirror`), `sync_state`
+ *    (watermark), `members_cache` (read-only) — protokol §1.
  */
 
-const DB_NAME_PREFIX = "kadesa_local_";
-const STORE_NAME = "sync_outbox";
-const DB_VERSION = 1;
+export const DB_NAME_PREFIX = "kadesa_local_";
+export const OUTBOX_STORE = "sync_outbox";
+export const MIRROR_STORE = "local_mirror";
+export const SYNC_STATE_STORE = "sync_state";
+export const MEMBERS_CACHE_STORE = "members_cache";
+export const DB_VERSION = 2;
 
 /** Pola workspace id yang diizinkan di nama database (UUID dari server). */
 const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9-]{1,128}$/;
+
+export interface EnqueueOptions {
+  opId?: string;
+  entity?: QueuedMutation["entity"];
+  entityServerId?: string | null;
+  operation?: QueuedMutation["operation"];
+  baseVersion?: number | null;
+}
 
 export function enqueue(
   queue: QueuedMutation[],
   kind: QueuedMutationKind,
   payload: Record<string, unknown>,
+  opts: EnqueueOptions = {},
 ): QueuedMutation[] {
   const item: QueuedMutation = {
     id: crypto.randomUUID(),
@@ -36,6 +50,12 @@ export function enqueue(
     payload,
     createdAt: new Date().toISOString(),
     attempts: 0,
+    opId: opts.opId ?? crypto.randomUUID(),
+    entity: opts.entity,
+    entityServerId: opts.entityServerId ?? null,
+    operation: opts.operation ?? "create",
+    baseVersion: opts.baseVersion ?? null,
+    status: "queued",
   };
   return [...queue, item];
 }
@@ -86,7 +106,7 @@ export function getLastWorkspaceId(): string | null {
   }
 }
 
-function openQueueDb(workspaceId: string): Promise<IDBDatabase> {
+export function openLocalDb(workspaceId: string): Promise<IDBDatabase> {
   assertValidWorkspaceId(workspaceId);
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === "undefined") {
@@ -99,8 +119,17 @@ function openQueueDb(workspaceId: string): Promise<IDBDatabase> {
     );
     request.onupgradeneeded = () => {
       const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: "id" });
+      if (!db.objectStoreNames.contains(OUTBOX_STORE)) {
+        db.createObjectStore(OUTBOX_STORE, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(MIRROR_STORE)) {
+        db.createObjectStore(MIRROR_STORE, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(SYNC_STATE_STORE)) {
+        db.createObjectStore(SYNC_STATE_STORE, { keyPath: "workspaceId" });
+      }
+      if (!db.objectStoreNames.contains(MEMBERS_CACHE_STORE)) {
+        db.createObjectStore(MEMBERS_CACHE_STORE, { keyPath: "userId" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -127,14 +156,14 @@ export async function loadQueue(
   let db: IDBDatabase;
   try {
     assertValidWorkspaceId(workspaceId);
-    db = await openQueueDb(workspaceId);
+    db = await openLocalDb(workspaceId);
   } catch {
     return [];
   }
   try {
     const items = await new Promise<QueuedMutation[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const request = tx.objectStore(STORE_NAME).getAll();
+      const tx = db.transaction(OUTBOX_STORE, "readonly");
+      const request = tx.objectStore(OUTBOX_STORE).getAll();
       request.onsuccess = () =>
         resolve(
           Array.isArray(request.result)
@@ -161,11 +190,11 @@ export async function saveQueue(
   queue: QueuedMutation[],
 ): Promise<void> {
   assertValidWorkspaceId(workspaceId);
-  const db = await openQueueDb(workspaceId);
+  const db = await openLocalDb(workspaceId);
   try {
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      const store = tx.objectStore(STORE_NAME);
+      const tx = db.transaction(OUTBOX_STORE, "readwrite");
+      const store = tx.objectStore(OUTBOX_STORE);
       store.clear();
       for (const item of queue) store.put(item);
       tx.oncomplete = () => resolve();

@@ -84,6 +84,14 @@ export function hasCapability(role: Role, capability: Capability): boolean {
   return ROLE_CAPABILITIES[role].includes(capability);
 }
 
+/** Apakah user boleh mengelola anggota (dipakai UI kondisional S14).
+ *  Ditaruh di sini (bukan modules/workspace/actions.ts) karena file
+ *  "use server" tidak boleh mengekspor fungsi sinkron — build Next.js
+ *  menolaknya ("Server Actions must be async functions"). */
+export function canManageMembers(role: Role): boolean {
+  return hasCapability(role, "manageMembers");
+}
+
 /** Owner tidak dapat dihapus/dinonaktifkan (Gate 1 §4.2). */
 export function isProtectedRole(role: Role): boolean {
   return role === "owner";

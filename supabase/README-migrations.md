@@ -37,6 +37,7 @@ Sumber kebenaran: Paket Persetujuan Gate 1
 | 6 | `0006_seed_sintetis.sql` | Seed demo **dev/staging saja** (lihat §4). |
 | 7 | `0007_sync.sql` | Mesin sinkron offline-first (ADR 0010): kolom `version` di 5 tabel domain, indeks tarik `(workspace_id, updated_at)`, 3 tabel baru (`sync_operations`, `sync_conflicts`, `sync_tombstones`), trigger tombstone otomatis di `documents` + `vision_mission_items`, penegasan RLS akhir 0007. |
 | 8 | `0008_policy_fixes.sql` | Patch policy temuan QA Gate 2 (F-02/F-03/F-13): `documents_update` membatasi Coordinator/Member pada dokumen yang ia unggah sendiri; `memberships_update`/`memberships_insert` menegakkan A5 C-4 (Admin hanya kelola Member/Editor/Coordinator); CHECK `invitations.role` tidak lagi mengizinkan `admin`. Tanpa tabel/policy baru — total tetap 32 tabel / 66 policy. |
+| 9 | `0009_gate3.sql` | **Gate 3.** Pre-flight 0001–0008; tabel baru `platform_admins` + `rate_limit_counters` (total 34 tabel); kolom billing yang hilang di 0004 (`subscriptions.payment_method/idempotency_key/manual_payment_instructions_version`, `subscription_invoices.payment_window_ends_at/void_reason`, `subscription_payments.proof_uploaded_at/rejection_reason/bank_reference_note/approved_by/approved_at`); kolom `invitations` (pelacakan email + status `declined`); `profiles` FK ke `auth.users` + `active_workspace_id`; trigger `handle_new_user` + backfill; seed trigger `workspace_modules` + backfill; perbaikan trigger tombstone (guard EXISTS, G3-R02); Realtime `tasks`/`events`/`programs`; penegasan akhir. **Tidak ada seed data demo.** Jalankan SETELAH pre-flight §11.1 arsitektur Gate 3 lolos; seed `platform_admins` manual oleh nobi (minimal 2 orang) — bukan di migrasi. |
 | — | `rollback/*_down.sql` | Rollback per migrasi (lihat §5). |
 
 **Total: 32 tabel** (7 + 7 + 2 + 13 + 3). **RLS aktif di 32/32 tabel, 66 policy**
@@ -44,6 +45,12 @@ Sumber kebenaran: Paket Persetujuan Gate 1
 di-drop + dibuat ulang dengan nama yang sama; 1 CHECK diperketat), jadi total
 tetap 32/66. `resident_contacts` **sengaja tidak dibuat** (dorman, gated —
 menunggu privacy/legal review + G1-Q15).
+
+**Gate 3 — 0009:** total menjadi **34 tabel** (32 + `platform_admins` +
+`rate_limit_counters`). RLS aktif di 34/34 tabel (kedua tabel baru ber-RLS
+tanpa policy peran aplikasi = server-only total). Pre-flight di dalam 0009
+menolak jalan bila 0001–0008 belum live (kurang dari 32 tabel, ada tabel
+tanpa RLS, bucket belum lengkap, atau `platform_admins` sudah ada).
 
 ## 2. Prasyarat
 
@@ -75,6 +82,11 @@ menunggu privacy/legal review + G1-Q15).
    dulu — lihat §5).
 4. **0006 hanya untuk dev/staging.** Jangan jalankan di proyek produksi.
    Produksi mulai dari kosong + empty state + panduan setup 3 langkah.
+5. **0009 (Gate 3):** jalankan pre-flight §11.1 arsitektur Gate 3 dulu
+   (32 tabel + RLS + 2 bucket + `platform_admins` belum ada). Bila
+   pre-flight gagal → STOP. Setelah 0009, periksa pesan
+   `Pemeriksaan 0009 lolos`. Seed `platform_admins` manual oleh nobi
+   (minimal 2 orang) — bukan di migrasi, bukan di aplikasi.
 5. Verifikasi pasca-jalan (lihat §6).
 
 Tidak ada langkah CLI/`supabase` di VM untuk menjalankan migrasi ini —

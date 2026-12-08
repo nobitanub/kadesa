@@ -9,6 +9,10 @@
  *      - "modules/<domain>/actions" LINTAS domain? — tidak: UI boleh impor action
  *        domain mana pun (UI hanya boleh impor Server Action).
  *      - service-role / SUPABASE_SERVICE_ROLE_KEY
+ *      Pengecualian (Gate 3): `app/api/**` adalah Route Handler — kode
+ *      server-only yang tidak pernah dikirim ke client; R1 tidak berlaku
+ *      di sana (arsitek §5.9 mewajibkan sync/jobs sebagai Route Handler
+ *      yang memakai klien Supabase server/admin + CRON_SECRET).
  *  R2. Service satu domain DILARANG mengimpor service domain lain:
  *      modules/candidate, modules/workspace, modules/billing,
  *      modules/platform TIDAK BOLEH saling mengimpor (kecuali tipe dari
@@ -16,6 +20,10 @@
  *  R3. TIDAK ADA file yang mengimpor modules/governance (dorman).
  *  R4. TIDAK ADA impor "@/lib/supabase/server" dari Client Component
  *      ("use client").
+ *  R5. Hanya `lib/supabase/admin.ts` yang boleh memanggil
+ *      `env.serviceRoleKey()` (G3-R05, F-08).
+ *  R6. `signOut` dari `lib/auth/actions.ts` hanya boleh diimpor oleh
+ *      `components/auth/logout-button.tsx` (G3-R03, F-05).
  *
  * Keluar 1 bila ada pelanggaran; dipakai `npm run check:boundaries`.
  */
@@ -53,7 +61,9 @@ for (const dir of SCAN_DIRS) {
 
     for (const imp of imports) {
       // R1 — UI tidak boleh impor supabase/env langsung.
+      // Route Handler (app/api/**) dikecualikan: server-only, bukan UI.
       if ((rel.startsWith("app/") || rel.startsWith("components/")) &&
+          !rel.startsWith("app/api/") &&
           (imp.startsWith("@/lib/supabase/") || imp === "@/lib/env")) {
         violations.push(`${rel}: UI mengimpor ${imp} (ADR 0002 R1 — pakai Server Action)`);
       }
@@ -70,6 +80,22 @@ for (const dir of SCAN_DIRS) {
       const toModule = (imp.match(/^@\/modules\/([^/]+)/) || [])[1];
       if (fromModule && toModule && fromModule !== toModule) {
         violations.push(`${rel}: ${fromModule} mengimpor ${toModule} (ADR 0002 R2 — lintas domain)`);
+      }
+      // R5 — service-role hanya dari lib/supabase/admin.ts.
+      if (
+        imp === "@/lib/env" &&
+        /serviceRoleKey\s*\(/.test(src) &&
+        rel !== "lib/supabase/admin.ts"
+      ) {
+        violations.push(`${rel}: memanggil env.serviceRoleKey() di luar lib/supabase/admin.ts (ADR 0002 R5)`);
+      }
+      // R6 — signOut hanya diimpor LogoutButton.
+      if (
+        imp === "@/lib/auth/actions" &&
+        /\bsignOut\b/.test(src) &&
+        rel !== "components/auth/logout-button.tsx"
+      ) {
+        violations.push(`${rel}: mengimpor signOut di luar components/auth/logout-button.tsx (ADR 0002 R6)`);
       }
       // Service-role key tidak pernah diimpor dari kode non-server.
       if (imp.includes("service") && /SUPABASE_SERVICE_ROLE_KEY/.test(src) && isClient) {

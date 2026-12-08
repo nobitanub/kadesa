@@ -22,4 +22,6 @@ export const env = {
     process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
   billingMode: () =>
     (process.env.BILLING_MODE ?? "manual") as "manual",
+  /** Rahasia job terjadwal (Gate 3, B10). Server-only; kosong = job ditolak. */
+  cronSecret: () => process.env.CRON_SECRET ?? "",
 };
