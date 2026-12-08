@@ -23,6 +23,10 @@ create extension if not exists pgcrypto;
 -- ----------------------------------------------------------------------------
 -- Fungsi pembantu (SECURITY DEFINER, hanya membaca memberships).
 -- Dipakai policy RLS di semua migrasi. search_path dikunci ke public.
+-- Ditulis plpgsql (bukan language sql): PostgreSQL memvalidasi isi
+-- fungsi SQL saat dibuat, dan tabel memberships baru ada belakangan di
+-- file ini — versi SQL gagal 42P01 saat eksekusi 2026-12-08. plpgsql
+-- baru memeriksa rujukan tabel saat fungsi dipanggil.
 -- ----------------------------------------------------------------------------
 
 -- updated_at otomatis.
@@ -39,67 +43,77 @@ $$;
 -- true bila pengguna saat ini anggota AKTIF workspace tersebut.
 create or replace function public.is_active_member(p_workspace_id uuid)
 returns boolean
-language sql
+language plpgsql
 stable
 security definer
 set search_path = public
 as $$
-  select exists (
+begin
+  return exists (
     select 1 from public.memberships m
     where m.workspace_id = p_workspace_id
       and m.user_id = auth.uid()
       and m.status = 'active'
   );
+end;
 $$;
 
 -- Peran pengguna saat ini di workspace (null bila bukan anggota aktif).
 create or replace function public.member_role(p_workspace_id uuid)
 returns text
-language sql
+language plpgsql
 stable
 security definer
 set search_path = public
 as $$
-  select m.role from public.memberships m
-  where m.workspace_id = p_workspace_id
-    and m.user_id = auth.uid()
-    and m.status = 'active'
-  limit 1;
+begin
+  return (
+    select m.role from public.memberships m
+    where m.workspace_id = p_workspace_id
+      and m.user_id = auth.uid()
+      and m.status = 'active'
+    limit 1
+  );
+end;
 $$;
 
 -- true bila pengguna saat ini Owner workspace tersebut.
 create or replace function public.is_workspace_owner(p_workspace_id uuid)
 returns boolean
-language sql
+language plpgsql
 stable
 security definer
 set search_path = public
 as $$
-  select exists (
+begin
+  return exists (
     select 1 from public.memberships m
     where m.workspace_id = p_workspace_id
       and m.user_id = auth.uid()
       and m.role = 'owner'
       and m.status = 'active'
   );
+end;
 $$;
 
 -- true bila pengguna boleh melihat data billing workspace (Owner, atau
 -- anggota aktif yang diberi capability billing eksplisit, G1-R05 / T-3).
 create or replace function public.has_billing_access(p_workspace_id uuid)
 returns boolean
-language sql
+language plpgsql
 stable
 security definer
 set search_path = public
 as $$
-  select exists (
+begin
+  return exists (
     select 1 from public.memberships m
     where m.workspace_id = p_workspace_id
       and m.user_id = auth.uid()
       and m.status = 'active'
       and (m.role = 'owner' or m.billing_access = true)
   );
+end;
 $$;
 
 revoke execute on function public.is_active_member(uuid) from anon;
