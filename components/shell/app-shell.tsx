@@ -1,25 +1,28 @@
 import { Sidebar } from "./sidebar";
 import { Topbar } from "./topbar";
 import { BottomNav } from "./bottom-nav";
+import { Fab } from "./fab";
 
 /**
- * Shell aplikasi: sidebar desktop + topbar + bottom nav mobile.
- * Konten utama max-width untuk dashboard operasional yang padat.
+ * Shell aplikasi: sidebar desktop + topbar + bottom nav mobile + FAB.
+ * Menu Operator hanya diteruskan bila pengguna platform_admin.
  */
 export function AppShell({
   children,
   userEmail,
   workspaceId,
   workspaceName,
+  isPlatformOperator = false,
 }: Readonly<{
   children: React.ReactNode;
   userEmail: string;
   workspaceId?: string;
   workspaceName?: string;
+  isPlatformOperator?: boolean;
 }>) {
   return (
     <div className="flex min-h-screen bg-page">
-      <Sidebar />
+      <Sidebar isPlatformOperator={isPlatformOperator} />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar
           userEmail={userEmail}
@@ -30,7 +33,8 @@ export function AppShell({
           {children}
         </main>
       </div>
-      <BottomNav />
+      <BottomNav workspaceId={workspaceId} />
+      <Fab />
     </div>
   );
 }

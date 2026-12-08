@@ -35,6 +35,41 @@ export interface QueuedMutation {
   payload: Record<string, unknown>;
   createdAt: string; // ISO
   attempts: number;
+  /** Amplop op lengkap (Gate 3, protokol §2) — opsional supaya antrean lama tetap terbaca. */
+  opId?: string;
+  entity?: "task" | "event" | "program";
+  entityServerId?: string | null;
+  operation?: "create" | "update" | "change_status" | "cancel" | "archive";
+  baseVersion?: number | null;
+  status?: "queued" | "sending" | "failed";
+}
+
+/** Baris mirror lokal (protokol §1): salinan baris server + status lokal. */
+export interface LocalMirrorRow {
+  id: string;
+  entity: "task" | "event" | "program";
+  data: Record<string, unknown>;
+  syncStatus: "synced" | "pending" | "conflicted" | "error";
+  serverVersion: number | null;
+  localUpdatedAt: string;
+}
+
+/** State sinkron per workspace (watermark pull). */
+export interface SyncStateRow {
+  workspaceId: string;
+  watermark: { updatedAt: string | null; id: string | null };
+  lastSyncedAt: string | null;
+}
+
+/** Tampilan konflik (untuk UI /sinkronisasi). */
+export interface SyncConflictView {
+  id: string;
+  entity: string;
+  entityId: string;
+  reason: string | null;
+  clientPayload: Record<string, unknown>;
+  serverSnapshot: Record<string, unknown> | null;
+  createdAt: string;
 }
 
 /**

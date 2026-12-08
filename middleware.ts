@@ -20,7 +20,13 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/tim") ||
     pathname.startsWith("/laporan") ||
     pathname.startsWith("/pengaturan") ||
-    pathname.startsWith("/workspace");
+    pathname.startsWith("/workspace") ||
+    pathname.startsWith("/profil") ||
+    pathname.startsWith("/visi-misi") ||
+    pathname.startsWith("/notifikasi") ||
+    pathname.startsWith("/sinkronisasi") ||
+    pathname.startsWith("/billing") ||
+    pathname.startsWith("/operator");
 
   const isAuthRoute =
     pathname === "/login" || pathname.startsWith("/reset-password");

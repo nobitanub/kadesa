@@ -1,8 +1,11 @@
 /**
  * Registry modul platform (ADR 0001/0002).
  * Candidate aktif default; Governance dormant sampai aktivasi eksplisit.
- * Entitlement diperiksa server-side di setiap route/action — feature flag
- * UI BUKAN kontrol keamanan.
+ *
+ * KOREKSI F-08 (Gate 3, G3-R05): registry ini HANYA katalog statis.
+ * Penegakan entitlement ada di `lib/entitlements/guard.ts`
+ * (`requireEntitlement`) dan dipanggil setiap aksi tulis + `syncPush`.
+ * Flag UI bukan kontrol keamanan.
  */
 
 export type ModuleId = "candidate" | "governance";

@@ -1,78 +1,62 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { acceptInvitation } from "@/lib/auth/actions";
-import {
-  acceptInviteSchema,
-  type AcceptInviteInput,
-} from "@/lib/validations/auth";
+import { acceptInvitation, declineInvitation } from "@/lib/auth/actions";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 
 /**
- * S03 — form terima undangan. Token diteruskan apa adanya ke Server Action;
- * validasi token HANYA server-side (token tidak ditampilkan di UI).
+ * S03 — terima/tolak undangan (G3-R07). Tanpa field kata sandi: kata sandi
+ * diatur lewat alur Supabase invite; yang dikirim hanya invitation_id.
+ * Tampilan lengkap keadaan undangan (workspace, peran, email tersamar,
+ * kedaluwarsa) memakai getInvitationPublic — pekerjaan UI F6.
  */
-export function InviteAcceptForm({ token }: { token: string }) {
+export function InviteAcceptForm({ invitationId }: { invitationId: string }) {
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<AcceptInviteInput>({
-    resolver: zodResolver(acceptInviteSchema),
-    defaultValues: { token },
-  });
 
-  const onSubmit = (values: AcceptInviteInput) => {
+  const accept = () => {
     setError(null);
     startTransition(async () => {
-      const result = await acceptInvitation(values);
+      const result = await acceptInvitation({ invitation_id: invitationId });
       if (!result.ok) setError(result.error.message);
+      else setDone("Undangan diterima — Anda anggota workspace sekarang.");
+    });
+  };
+
+  const decline = () => {
+    setError(null);
+    startTransition(async () => {
+      const result = await declineInvitation({ invitation_id: invitationId });
+      if (!result.ok) setError(result.error.message);
+      else setDone("Undangan ditolak.");
     });
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
-      <input type="hidden" {...register("token")} />
-      <div className="space-y-2">
-        <Label htmlFor="password">Buat kata sandi</Label>
-        <Input
-          id="password"
-          type="password"
-          autoComplete="new-password"
-          {...register("password")}
-          aria-invalid={!!errors.password}
-        />
-        {errors.password && (
-          <p role="alert" className="text-xs text-danger">{errors.password.message}</p>
-        )}
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="confirmPassword">Ulangi kata sandi</Label>
-        <Input
-          id="confirmPassword"
-          type="password"
-          autoComplete="new-password"
-          {...register("confirmPassword")}
-          aria-invalid={!!errors.confirmPassword}
-        />
-        {errors.confirmPassword && (
-          <p role="alert" className="text-xs text-danger">{errors.confirmPassword.message}</p>
-        )}
-      </div>
+    <div className="space-y-4">
       {error && (
         <p role="alert" className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger">
           {error}
         </p>
       )}
-      <Button type="submit" className="w-full" disabled={pending}>
-        {pending ? "Memeriksa undangan…" : "Aktifkan akun saya"}
+      {done && (
+        <p role="status" className="rounded-md bg-muted px-3 py-2 text-sm">
+          {done}
+        </p>
+      )}
+      <Button type="button" className="w-full" disabled={pending || !!done} onClick={accept}>
+        {pending ? "Memproses…" : "Terima undangan"}
       </Button>
-    </form>
+      <Button
+        type="button"
+        variant="ghost"
+        className="w-full"
+        disabled={pending || !!done}
+        onClick={decline}
+      >
+        Tolak undangan
+      </Button>
+    </div>
   );
 }

@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/empty-state";
 import { listMyWorkspaces } from "@/modules/workspace/actions";
+import { OpenWorkspaceButton } from "@/components/workspace/open-workspace-button";
 
 /**
  * Pilih workspace (pengguna bisa anggota di lebih dari satu workspace).
@@ -41,9 +42,7 @@ export default async function WorkspaceSelectPage() {
                   <p className="font-semibold text-navy">{ws.name}</p>
                   <p className="text-xs text-ink-muted">Peran: {ws.role}</p>
                 </div>
-                <Button asChild variant="outline" size="sm">
-                  <Link href="/dashboard">Buka</Link>
-                </Button>
+                <OpenWorkspaceButton workspaceId={ws.id} />
               </CardContent>
             </Card>
           ))}

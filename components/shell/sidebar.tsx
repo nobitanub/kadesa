@@ -11,23 +11,43 @@ import {
   Settings,
   Users,
   BarChart3,
+  UserRound,
+  ScrollText,
+  Bell,
+  CreditCard,
+  RefreshCw,
+  ShieldCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-/** Sidebar desktop — menu Modul Calon (S04–S18). */
+/**
+ * Sidebar desktop — menu Modul Calon (F1, urutan arsitek §3.6).
+ * Menu Operator hanya bila isPlatformOperator. Governance tidak masuk
+ * sidebar (dorman).
+ */
 const ITEMS = [
   { href: "/dashboard", label: "Beranda", icon: LayoutDashboard },
+  { href: "/profil", label: "Profil Calon", icon: UserRound },
+  { href: "/visi-misi", label: "Visi & Misi", icon: ScrollText },
+  { href: "/program", label: "Program", icon: FolderKanban },
   { href: "/agenda", label: "Agenda", icon: CalendarDays },
   { href: "/tugas", label: "Tugas", icon: ClipboardList },
-  { href: "/program", label: "Program", icon: FolderKanban },
   { href: "/dokumen", label: "Dokumen", icon: FileText },
   { href: "/tim", label: "Tim", icon: Users },
   { href: "/laporan", label: "Laporan", icon: BarChart3 },
+  { href: "/notifikasi", label: "Notifikasi", icon: Bell },
+  { href: "/billing", label: "Langganan", icon: CreditCard },
+  { href: "/sinkronisasi", label: "Sinkronisasi", icon: RefreshCw },
   { href: "/pengaturan", label: "Pengaturan", icon: Settings },
 ];
 
-export function Sidebar() {
+const OPERATOR_ITEMS = [
+  { href: "/operator/verifikasi", label: "Verifikasi Pembayaran", icon: ShieldCheck },
+];
+
+export function Sidebar({ isPlatformOperator = false }: { isPlatformOperator?: boolean }) {
   const pathname = usePathname();
+  const all = isPlatformOperator ? [...ITEMS, ...OPERATOR_ITEMS] : ITEMS;
   return (
     <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col bg-navy text-white md:flex">
       <div className="flex items-center gap-2 px-5 py-5">
@@ -44,7 +64,7 @@ export function Sidebar() {
       </div>
       <nav aria-label="Navigasi utama" className="flex-1 px-3">
         <ul className="space-y-1">
-          {ITEMS.map((item) => {
+          {all.map((item) => {
             const active =
               pathname === item.href ||
               (item.href !== "/dashboard" && pathname.startsWith(item.href));

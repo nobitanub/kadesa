@@ -30,7 +30,8 @@ export function WorkspaceSetupForm() {
     startTransition(async () => {
       const result = await createWorkspace(values);
       if (result.ok) {
-        router.push("/dashboard");
+        // Langkah 1 selesai → lanjut ke Profil Calon (langkah 2 dari 3).
+        router.push("/profil");
         router.refresh();
       } else {
         setError(result.error.message);
