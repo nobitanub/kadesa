@@ -193,37 +193,6 @@ create policy workspaces_update on public.workspaces
   with check (public.is_workspace_owner(id));
 
 -- ----------------------------------------------------------------------------
--- profiles — profil pengguna (id = auth.users.id).
--- ----------------------------------------------------------------------------
-create table if not exists public.profiles (
-  id uuid primary key,
-  display_name text not null check (char_length(display_name) >= 1 and char_length(display_name) <= 120),
-  avatar_path text,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
-);
-create trigger trg_profiles_updated_at
-  before update on public.profiles
-  for each row execute function public.set_updated_at();
-
-alter table public.profiles enable row level security;
--- Baca: diri sendiri, atau anggota workspace yang sama dengan pemilik profil.
-create policy profiles_select on public.profiles
-  for select using (
-    id = auth.uid()
-    or exists (
-      select 1 from public.memberships m1
-      join public.memberships m2 on m2.workspace_id = m1.workspace_id
-      where m1.user_id = auth.uid() and m1.status = 'active'
-        and m2.user_id = public.profiles.id and m2.status = 'active'
-    )
-  );
-create policy profiles_insert on public.profiles
-  for insert with check (id = auth.uid());
-create policy profiles_update on public.profiles
-  for update using (id = auth.uid()) with check (id = auth.uid());
-
--- ----------------------------------------------------------------------------
 -- memberships — keanggotaan + peran. Peran produksi (G1-R05):
 -- owner / admin / editor / coordinator / member / auditor.
 -- ----------------------------------------------------------------------------
@@ -283,6 +252,37 @@ create policy memberships_update on public.memberships
   for update using (public.member_role(workspace_id) in ('owner', 'admin'))
   with check (public.member_role(workspace_id) in ('owner', 'admin'));
 -- Tidak ada policy DELETE: tidak ada deleteMember (API_CONTRACT §4).
+
+-- ----------------------------------------------------------------------------
+-- profiles — profil pengguna (id = auth.users.id).
+-- ----------------------------------------------------------------------------
+create table if not exists public.profiles (
+  id uuid primary key,
+  display_name text not null check (char_length(display_name) >= 1 and char_length(display_name) <= 120),
+  avatar_path text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create trigger trg_profiles_updated_at
+  before update on public.profiles
+  for each row execute function public.set_updated_at();
+
+alter table public.profiles enable row level security;
+-- Baca: diri sendiri, atau anggota workspace yang sama dengan pemilik profil.
+create policy profiles_select on public.profiles
+  for select using (
+    id = auth.uid()
+    or exists (
+      select 1 from public.memberships m1
+      join public.memberships m2 on m2.workspace_id = m1.workspace_id
+      where m1.user_id = auth.uid() and m1.status = 'active'
+        and m2.user_id = public.profiles.id and m2.status = 'active'
+    )
+  );
+create policy profiles_insert on public.profiles
+  for insert with check (id = auth.uid());
+create policy profiles_update on public.profiles
+  for update using (id = auth.uid()) with check (id = auth.uid());
 
 -- ----------------------------------------------------------------------------
 -- invitations — undangan anggota (token mentah TIDAK PERNAH disimpan).
