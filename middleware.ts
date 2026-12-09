@@ -26,7 +26,8 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/notifikasi") ||
     pathname.startsWith("/sinkronisasi") ||
     pathname.startsWith("/billing") ||
-    pathname.startsWith("/operator");
+    pathname.startsWith("/operator") ||
+    pathname.startsWith("/ganti-kata-sandi");
 
   const isAuthRoute =
     pathname === "/login" || pathname.startsWith("/reset-password");

@@ -13,8 +13,8 @@ export const RATE_LIMITS = {
   signUpGlobal: { limit: 50, windowSeconds: 60 * 60 },
   requestPasswordReset: { limit: 3, windowSeconds: 60 * 60 },
   resendVerificationEmail: { limit: 1, windowSeconds: 60 },
-  acceptInvitation: { limit: 10, windowSeconds: 60 * 60 },
-  inviteMember: { limit: 10, windowSeconds: 60 * 60 },
+  createMemberAccount: { limit: 10, windowSeconds: 60 * 60 },
+  resetMemberPassword: { limit: 10, windowSeconds: 60 * 60 },
   createDocumentUploadUrl: { limit: 20, windowSeconds: 60 * 60 },
   syncPush: { limit: 60, windowSeconds: 60 },
   syncPull: { limit: 60, windowSeconds: 60 },
@@ -80,7 +80,7 @@ export function fixedWindowDecision(input: {
  * F-32 (perbaikan Gate 3 putaran ke-2): komentar lama di sini mengklaim
  * jalur tulis memakai `failClosed: true` — itu TIDAK BENAR. Yang
  * fail-closed hanyalah `/api/health` (satu-satunya pemanggil yang
- * mengoper `{ failClosed: true }`). Jalur tulis (undangan, billing,
+ * mengoper `{ failClosed: true }`). Jalur tulis (anggota, billing,
  * sync, upload) saat ini masih fail-open + log (`rate_limit_fail_open`):
  * bila DB tidak bisa menjawab, aksi tetap jalan daripada mati total.
  * Fail-closed penuh untuk jalur tulis diputuskan di Gate 4 (tambah

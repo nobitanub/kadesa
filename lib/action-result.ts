@@ -41,8 +41,6 @@ export const ERROR_MESSAGES = {
     "Jendela bayar sudah habis — buat checkout baru.",
   DUAL_CONTROL_VIOLATION:
     "Verifikasi dan persetujuan harus oleh dua operator berbeda.",
-  INVITATION_EMAIL_FAILED:
-    "Email undangan gagal terkirim (limit email proyek 2/jam) — coba kirim ulang nanti.",
 } as const;
 
 /** Kode error yang boleh dilempar sebagai Error(message = kode) oleh guard. */
@@ -56,7 +54,6 @@ export const THROWABLE_ERROR_CODES = [
   "CONFLICT",
   "PAYMENT_WINDOW_EXPIRED",
   "DUAL_CONTROL_VIOLATION",
-  "INVITATION_EMAIL_FAILED",
   "UNKNOWN",
 ] as const;
 

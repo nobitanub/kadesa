@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/card";
 
 /**
- * S01 — Login. Login sungguhan via Supabase Auth (email + kata sandi).
+ * S01 — Login. Login sungguhan via Supabase Auth (email/username + kata sandi).
  * Form login palsu dilarang (Gate 1 §1.5 butir 3).
  * Tidak ada mode demo di produksi (G1-R16 / ADR 0008 draft).
  */
@@ -18,7 +18,7 @@ export default function LoginPage() {
       <CardHeader>
         <CardTitle>Masuk ke Kadesa</CardTitle>
         <CardDescription>
-          Masuk dengan email dan kata sandi akun Anda.
+          Pemilik masuk dengan email. Anggota tim masuk dengan username dari pemilik workspace.
         </CardDescription>
       </CardHeader>
       <CardContent>

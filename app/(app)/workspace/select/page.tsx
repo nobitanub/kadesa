@@ -26,7 +26,7 @@ export default async function WorkspaceSelectPage() {
       {workspaces.length === 0 ? (
         <EmptyState
           title="Belum ada workspace"
-          description="Anda belum tergabung di workspace mana pun. Buat workspace baru, atau terima undangan dari pemilik workspace."
+          description="Anda belum tergabung di workspace mana pun. Buat workspace baru, atau minta pemilik workspace membuatkan akun anggota untuk Anda."
           action={
             <Button asChild>
               <Link href="/workspace/setup">Buat workspace</Link>

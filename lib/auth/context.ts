@@ -27,6 +27,15 @@ export async function requireMembership(
 ): Promise<WorkspaceContext> {
   const user = await requireUser();
   const supabase = await createClient();
+  // Kata sandi sementara wajib diganti dulu — semua aksi workspace
+  // tertutup sampai flag dibersihkan (layout mengarahkan ke
+  // /ganti-kata-sandi; ini penegakan server-side-nya).
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("must_change_password")
+    .eq("id", user.id)
+    .maybeSingle();
+  if (profile?.must_change_password) throw new Error("FORBIDDEN");
   const { data: membership, error } = await supabase
     .from("memberships")
     .select("role")
