@@ -130,7 +130,7 @@ export default async function DashboardPage() {
         <SetupGuide />
         <EmptyState
           title="Belum ada workspace"
-          description="Anda belum tergabung di workspace mana pun. Buat workspace baru, atau terima undangan dari pemilik workspace."
+          description="Anda belum tergabung di workspace mana pun. Buat workspace baru, atau minta pemilik workspace membuatkan akun anggota untuk Anda."
           action={<Link href="/workspace/setup" className="mt-2 text-sm font-semibold text-action underline-offset-4 hover:underline">Buat workspace</Link>}
         />
       </div>

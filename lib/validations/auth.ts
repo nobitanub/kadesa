@@ -1,8 +1,23 @@
 import { z } from "zod";
+import { isValidUsername } from "@/lib/auth/username";
 
-/** S01 — login (email + kata sandi). */
+/**
+ * S01 — login ("Email atau username" + kata sandi).
+ * Owner lama masuk pakai email; anggota tim masuk pakai username
+ * (dipetakan server-side ke email sintetis internal).
+ */
 export const loginSchema = z.object({
-  email: z.string().email("Masukkan alamat email yang valid."),
+  identifier: z
+    .string()
+    .trim()
+    .min(1, "Email atau username wajib diisi.")
+    .refine(
+      (v) =>
+        v.includes("@")
+          ? z.string().email().safeParse(v).success
+          : isValidUsername(v),
+      "Masukkan email atau username yang valid.",
+    ),
   password: z.string().min(1, "Kata sandi wajib diisi."),
 });
 
@@ -54,24 +69,6 @@ export const signUpSchema = z
   });
 
 export type SignUpInput = z.infer<typeof signUpSchema>;
-
-/**
- * S03 — terima undangan (G3-R07): HANYA invitation_id. Tanpa token,
- * tanpa password — kata sandi diatur lewat alur Supabase invite;
- * token_hash dibaca server via admin client + RPC accept_invitation.
- */
-export const acceptInviteSchema = z.object({
-  invitation_id: z.string().uuid("Undangan tidak valid."),
-});
-
-export type AcceptInviteInput = z.infer<typeof acceptInviteSchema>;
-
-/** S03 — tolak undangan. */
-export const declineInvitationSchema = z.object({
-  invitation_id: z.string().uuid("Undangan tidak valid."),
-});
-
-export type DeclineInvitationInput = z.infer<typeof declineInvitationSchema>;
 
 /** Kirim ulang email verifikasi. */
 export const resendVerificationSchema = z.object({

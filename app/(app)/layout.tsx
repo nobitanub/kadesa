@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/shell/app-shell";
 import { requireUser } from "@/lib/auth/session";
+import { mustChangePassword } from "@/lib/auth/actions";
 import { resolveActiveWorkspace } from "@/lib/auth/active-workspace";
 import { getWorkspace } from "@/modules/workspace/actions";
 import { isPlatformOperator } from "@/lib/entitlements/operator";
@@ -17,6 +18,8 @@ export default async function AppLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   const user = await requireUser().catch(() => null);
   if (!user) redirect("/login");
+  // Kata sandi sementara wajib diganti sebelum memakai aplikasi.
+  if (await mustChangePassword(user.id)) redirect("/ganti-kata-sandi");
 
   const resolved = await resolveActiveWorkspace(user.id).catch(() => null);
   const ws = resolved

@@ -93,7 +93,7 @@ export function NotificationList({
         <Card>
           <CardContent className="p-6">
             <p className="font-semibold text-navy">Belum ada notifikasi</p>
-            <p className="text-sm text-ink-muted">Notifikasi tugas, undangan, dan pembayaran akan muncul di sini.</p>
+            <p className="text-sm text-ink-muted">Notifikasi tugas dan pembayaran akan muncul di sini.</p>
           </CardContent>
         </Card>
       ) : (

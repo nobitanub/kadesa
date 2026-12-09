@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  normalizeUsername,
+  USERNAME_MESSAGE,
+  USERNAME_PATTERN,
+} from "@/lib/auth/username";
 
 /** Nama workspace: 3–80 karakter (mengikuti aturan nama profil Gate 1 §4.2). */
 export const createWorkspaceSchema = z.object({
@@ -13,22 +18,36 @@ export const createWorkspaceSchema = z.object({
 export type CreateWorkspaceInput = z.infer<typeof createWorkspaceSchema>;
 
 /**
- * Undangan anggota: email + peran BUKAN Owner dan BUKAN Admin (Gate 1 §4.2,
- * A5 C-4, perbaikan F-13 Gate 2). Peran `admin` TIDAK dapat diundang —
- * Admin hanya dibuat Owner lewat perubahan membership langsung; skema
- * `invitations` di 0001 juga melarangnya (CHECK diperketat di 0008).
- * Fungsi `inviteMember` sudah diimplementasikan di
- * `modules/workspace/actions.ts` (Gate 3) — komentar lama yang menyebutnya
- * belum diimplementasikan sudah dikoreksi (F-34).
+ * Tambah anggota langsung (model 2026-12-09, menggantikan undangan
+ * email): owner/admin membuatkan akun anggota — nama, username unik
+ * global, peran BUKAN Owner. Peran `admin` hanya boleh dibuat Owner
+ * (ditegakkan server action, selaras A5 C-4). Kata sandi sementara
+ * dibuat sistem dan ditampilkan sekali; anggota wajib menggantinya
+ * saat login pertama.
  */
-export const inviteMemberSchema = z.object({
-  email: z.string().email("Masukkan alamat email yang valid."),
-  role: z.enum(["editor", "coordinator", "member", "auditor"], {
+export const createMemberAccountSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(3, "Nama anggota minimal 3 karakter.")
+    .max(80, "Nama anggota maksimal 80 karakter."),
+  username: z
+    .string()
+    .transform(normalizeUsername)
+    .refine((v) => USERNAME_PATTERN.test(v), USERNAME_MESSAGE),
+  role: z.enum(["admin", "editor", "coordinator", "member", "auditor"], {
     errorMap: () => ({ message: "Peran tidak valid." }),
   }),
 });
 
-export type InviteMemberInput = z.infer<typeof inviteMemberSchema>;
+export type CreateMemberAccountInput = z.infer<typeof createMemberAccountSchema>;
+
+/** Reset kata sandi anggota oleh owner/admin (kata sandi sementara baru). */
+export const resetMemberPasswordSchema = z.object({
+  member_user_id: z.string().uuid(),
+});
+
+export type ResetMemberPasswordInput = z.infer<typeof resetMemberPasswordSchema>;
 
 /** Pengaturan workspace (S18): nama/desa/timezone + preferensi notifikasi. */
 export const updateWorkspaceSettingsSchema = z.object({
@@ -89,10 +108,3 @@ export const setActiveWorkspaceSchema = z.object({
 });
 
 export type SetActiveWorkspaceInput = z.infer<typeof setActiveWorkspaceSchema>;
-
-/** Kirim ulang / cabut undangan — hanya invitation_id. */
-export const invitationIdSchema = z.object({
-  invitation_id: z.string().uuid("Undangan tidak valid."),
-});
-
-export type InvitationIdInput = z.infer<typeof invitationIdSchema>;

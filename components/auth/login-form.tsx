@@ -37,17 +37,17 @@ export function LoginForm() {
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
       <div className="space-y-2">
-        <Label htmlFor="email">Email</Label>
+        <Label htmlFor="identifier">Email atau username</Label>
         <Input
-          id="email"
-          type="email"
-          autoComplete="email"
-          placeholder="nama@email.com"
-          {...register("email")}
-          aria-invalid={!!errors.email}
+          id="identifier"
+          type="text"
+          autoComplete="username"
+          placeholder="nama@email.com atau username anggota"
+          {...register("identifier")}
+          aria-invalid={!!errors.identifier}
         />
-        {errors.email && (
-          <p role="alert" className="text-xs text-danger">{errors.email.message}</p>
+        {errors.identifier && (
+          <p role="alert" className="text-xs text-danger">{errors.identifier.message}</p>
         )}
       </div>
       <div className="space-y-2">
@@ -73,7 +73,7 @@ export function LoginForm() {
       </Button>
       <p className="text-center text-sm">
         <Link href="/reset-password" className="text-action underline-offset-4 hover:underline">
-          Lupa kata sandi?
+          Lupa kata sandi? (anggota tim: minta reset ke pemilik workspace)
         </Link>
       </p>
     </form>

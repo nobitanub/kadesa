@@ -1,16 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { loginSchema, requestResetSchema } from "@/lib/validations/auth";
-import { createWorkspaceSchema, inviteMemberSchema } from "@/lib/validations/workspace";
+import { createMemberAccountSchema, createWorkspaceSchema } from "@/lib/validations/workspace";
 import { isOverdue, programProgress } from "@/modules/candidate/types";
 import { toWorkspaceSlug } from "@/modules/workspace/slug";
 import { hasCapability } from "@/lib/permissions/roles";
 
 describe("validasi auth (Zod = sumber kebenaran)", () => {
-  it("login menolak email tidak valid", () => {
-    expect(loginSchema.safeParse({ email: "bukan-email", password: "x" }).success).toBe(false);
+  it("login menolak identifier tidak valid", () => {
+    expect(loginSchema.safeParse({ identifier: "bukan email!", password: "x" }).success).toBe(false);
+    expect(loginSchema.safeParse({ identifier: "ab", password: "x" }).success).toBe(false);
   });
-  it("login menerima email + kata sandi", () => {
-    expect(loginSchema.safeParse({ email: "a@b.id", password: "rahasia123" }).success).toBe(true);
+  it("login menerima email + kata sandi (owner lama)", () => {
+    expect(loginSchema.safeParse({ identifier: "a@b.id", password: "rahasia123" }).success).toBe(true);
+  });
+  it("login menerima username anggota + kata sandi", () => {
+    expect(loginSchema.safeParse({ identifier: "budi.santoso", password: "sawah-4821-pagi" }).success).toBe(true);
   });
   it("reset menolak email kosong", () => {
     expect(requestResetSchema.safeParse({ email: "" }).success).toBe(false);
@@ -29,16 +33,33 @@ describe("validasi workspace", () => {
   });
 });
 
-describe("undangan anggota (F-13, A5 C-4)", () => {
-  it("peran admin TIDAK dapat diundang", () => {
-    expect(inviteMemberSchema.safeParse({ email: "a@b.id", role: "admin" }).success).toBe(false);
+describe("tambah anggota langsung (tanpa undangan email)", () => {
+  it("peran owner TIDAK dapat dibuat", () => {
+    expect(
+      createMemberAccountSchema.safeParse({ name: "Budi Santoso", username: "budi", role: "owner" }).success,
+    ).toBe(false);
   });
-  it("peran owner TIDAK dapat diundang", () => {
-    expect(inviteMemberSchema.safeParse({ email: "a@b.id", role: "owner" }).success).toBe(false);
+  it("admin/editor/coordinator/member/auditor dapat dibuat (admin dibatasi server action)", () => {
+    for (const role of ["admin", "editor", "coordinator", "member", "auditor"]) {
+      expect(
+        createMemberAccountSchema.safeParse({ name: "Budi Santoso", username: "budi", role }).success,
+      ).toBe(true);
+    }
   });
-  it("editor/coordinator/member/auditor dapat diundang", () => {
-    for (const role of ["editor", "coordinator", "member", "auditor"]) {
-      expect(inviteMemberSchema.safeParse({ email: "a@b.id", role }).success).toBe(true);
+  it("username dinormalisasi huruf kecil", () => {
+    const parsed = createMemberAccountSchema.safeParse({
+      name: "Budi Santoso",
+      username: "  Budi.Santoso ",
+      role: "member",
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.username).toBe("budi.santoso");
+  });
+  it("username tidak valid ditolak", () => {
+    for (const username of ["ab", "budi santoso", "budi@santoso", "-budi", "x".repeat(31)]) {
+      expect(
+        createMemberAccountSchema.safeParse({ name: "Budi Santoso", username, role: "member" }).success,
+      ).toBe(false);
     }
   });
 });

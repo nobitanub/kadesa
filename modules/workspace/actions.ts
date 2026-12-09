@@ -1,6 +1,5 @@
 "use server";
 
-import { randomBytes, createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -14,19 +13,19 @@ import {
   type ActionResult,
 } from "@/lib/action-result";
 import {
+  createMemberAccountSchema,
   createWorkspaceSchema,
-  invitationIdSchema,
-  inviteMemberSchema,
   reactivateMemberSchema,
+  resetMemberPasswordSchema,
   setActiveWorkspaceSchema,
   suspendMemberSchema,
   transferOwnershipSchema,
   updateMemberRoleSchema,
   updateWorkspaceSettingsSchema,
+  type CreateMemberAccountInput,
   type CreateWorkspaceInput,
-  type InvitationIdInput,
-  type InviteMemberInput,
   type ReactivateMemberInput,
+  type ResetMemberPasswordInput,
   type SetActiveWorkspaceInput,
   type SuspendMemberInput,
   type TransferOwnershipInput,
@@ -37,9 +36,10 @@ import { type Role } from "@/lib/permissions/roles";
 import { toWorkspaceSlug } from "./slug";
 import type { DashboardSummary, MyWorkspace } from "./types";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
-import { env } from "@/lib/env";
 import { writeAuditLog } from "@/lib/audit/write";
 import { createNotification } from "@/lib/notifications/notify";
+import { syntheticEmailForUsername } from "@/lib/auth/username";
+import { generateTemporaryPassword } from "@/lib/auth/temp-password";
 
 /**
  * Workspace & keanggotaan — Server Actions (ADR 0006).
@@ -55,7 +55,8 @@ import { createNotification } from "@/lib/notifications/notify";
  *
  * CATATAN Gate 3: baris `workspace_modules` candidate/active di-seed oleh
  * trigger 0009 (G3-R06) — `createWorkspace` TIDAK mengulang seed.
- * Undangan nyata lewat Supabase Auth inviteUserByEmail (G3-R07).
+ * Anggota dibuat langsung oleh owner/admin (username + kata sandi
+ * sementara, 2026-12-09) — tanpa undangan email.
  */
 
 function isMissingTable(error: { code?: string; message?: string }): boolean {
@@ -71,10 +72,6 @@ const UUID_PATTERN =
 
 /** Peran yang boleh dikelola Admin (A5 C-4, ditegakkan juga RLS 0008). */
 const ADMIN_MANAGEABLE_ROLES: Role[] = ["member", "editor", "coordinator"];
-
-function sha256Hex(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
-}
 
 /**
  * Buat workspace baru; pembuat menjadi Owner.
@@ -317,6 +314,7 @@ export async function listMembers(
       status: string;
       billingAccess: boolean;
       displayName: string | null;
+      username: string | null;
     }[]
   >
 > {
@@ -332,11 +330,13 @@ export async function listMembers(
     const admin = createAdminClient();
     const { data: profiles } = await admin
       .from("profiles")
-      .select("id, display_name")
+      .select("id, display_name, username")
       .in("id", userIds.length > 0 ? userIds : ["00000000-0000-0000-0000-000000000000"]);
     const nameById = new Map<string, string>();
+    const usernameById = new Map<string, string | null>();
     for (const p of profiles ?? []) {
       nameById.set(p.id as string, p.display_name as string);
+      usernameById.set(p.id as string, (p.username as string | null) ?? null);
     }
     return ok(
       (data ?? []).map((r) => ({
@@ -345,55 +345,7 @@ export async function listMembers(
         status: r.status as string,
         billingAccess: Boolean(r.billing_access),
         displayName: nameById.get(r.user_id as string) ?? null,
-      })),
-    );
-  } catch (error) {
-    return failFromThrown(error);
-  }
-}
-
-/** Daftar undangan workspace — tandai kedaluwarsa secara lazy (idempotent). */
-export async function listInvitations(
-  workspaceId: string,
-): Promise<
-  ActionResult<
-    {
-      id: string;
-      email: string;
-      role: string;
-      status: string;
-      emailStatus: string;
-      emailSentAt: string | null;
-      emailAttempts: number;
-      expiresAt: string;
-    }[]
-  >
-> {
-  try {
-    const ctx = await requireMembership(workspaceId, "manageMembers");
-    const admin = createAdminClient();
-    await admin
-      .from("invitations")
-      .update({ status: "expired" })
-      .eq("workspace_id", workspaceId)
-      .eq("status", "pending")
-      .lt("expires_at", new Date().toISOString());
-    const { data, error } = await ctx.supabase
-      .from("invitations")
-      .select("id, email, role, status, email_status, email_sent_at, email_attempts, expires_at")
-      .eq("workspace_id", workspaceId)
-      .order("created_at", { ascending: false });
-    if (error) throw new Error("UNKNOWN");
-    return ok(
-      (data ?? []).map((r) => ({
-        id: r.id as string,
-        email: r.email as string,
-        role: r.role as string,
-        status: r.status as string,
-        emailStatus: (r.email_status as string | null) ?? "pending",
-        emailSentAt: (r.email_sent_at as string | null) ?? null,
-        emailAttempts: (r.email_attempts as number | null) ?? 0,
-        expiresAt: r.expires_at as string,
+        username: usernameById.get(r.user_id as string) ?? null,
       })),
     );
   } catch (error) {
@@ -402,208 +354,176 @@ export async function listInvitations(
 }
 
 /**
- * Undang anggota (S14, G3-R07, nyata). Owner/Admin + manageMembers.
- * Satu undangan aktif per (workspace, email). Token mentah 32 byte acak —
- * HANYA sha256-nya disimpan; tautan email = tautan konfirmasi Supabase
- * (inviteUserByEmail, SMTP bawaan, kuota proyek 2/jam). Gagal kirim
- * (429) → email_status='failed', terlihat di S14 + bisa kirim ulang.
+ * Tambah anggota langsung (model 2026-12-09, tanpa undangan email).
+ * Owner/Admin (manageMembers) membuatkan akun: nama + username unik
+ * global + peran (bukan Owner; Admin hanya boleh membuat
+ * member/editor/coordinator — A5 C-4). Sistem membuat kata sandi
+ * sementara yang dikembalikan SEKALI ke pembuat untuk diberikan ke
+ * anggota; tidak disimpan di DB/log/audit. Akun Auth memakai email
+ * sintetis internal; profil diisi username + must_change_password
+ * (trigger handle_new_user membuat baris profil, lalu diperbarui di
+ * sini via admin client). Membership gagal → akun Auth dihapus
+ * (rollback), tidak ada akun yatim.
  */
-export async function inviteMember(
+export async function createMemberAccount(
   workspaceId: string,
-  input: InviteMemberInput,
-): Promise<ActionResult<{ invitationId: string; emailStatus: string }>> {
-  const parsed = inviteMemberSchema.safeParse(input);
+  input: CreateMemberAccountInput,
+): Promise<
+  ActionResult<{ userId: string; username: string; temporaryPassword: string }>
+> {
+  const parsed = createMemberAccountSchema.safeParse(input);
+  if (!parsed.success) {
+    return fail("VALIDATION", ERROR_MESSAGES.VALIDATION, parsed.error.flatten().fieldErrors);
+  }
+  try {
+    const ctx = await requireMembership(workspaceId, "manageMembers");
+    if (ctx.role === "admin" && !ADMIN_MANAGEABLE_ROLES.includes(parsed.data.role as Role)) {
+      throw new Error("FORBIDDEN");
+    }
+    const rl = await checkRateLimit(
+      `create-member:${workspaceId}`,
+      RATE_LIMITS.createMemberAccount.limit,
+      RATE_LIMITS.createMemberAccount.windowSeconds,
+    );
+    if (!rl.allowed) throw new Error("RATE_LIMITED");
+    const { name, username, role } = parsed.data;
+    const admin = createAdminClient();
+    const { data: existing } = await admin
+      .from("profiles")
+      .select("id")
+      .eq("username", username)
+      .maybeSingle();
+    if (existing) {
+      return fail("CONFLICT", "Username sudah dipakai. Pilih username lain.", {
+        username: ["Username sudah dipakai. Pilih username lain."],
+      });
+    }
+    const temporaryPassword = generateTemporaryPassword();
+    const { data: created, error: createError } =
+      await admin.auth.admin.createUser({
+        email: syntheticEmailForUsername(username),
+        password: temporaryPassword,
+        email_confirm: true,
+        user_metadata: { display_name: name, username },
+      });
+    if (createError || !created.user) {
+      // Email sintetis bertabrakan = username sudah dipakai akun lain.
+      if (/already|exists|registered/i.test(createError?.message ?? "")) {
+        return fail("CONFLICT", "Username sudah dipakai. Pilih username lain.", {
+          username: ["Username sudah dipakai. Pilih username lain."],
+        });
+      }
+      throw new Error("UNKNOWN");
+    }
+    const newUserId = created.user.id;
+    const rollback = async () => {
+      await admin.auth.admin.deleteUser(newUserId).catch(() => undefined);
+    };
+    // Profil dibuat trigger handle_new_user; lengkapi username + flag
+    // wajib ganti. Upsert menjaga bila trigger belum jalan.
+    const { error: profileError } = await admin.from("profiles").upsert(
+      {
+        id: newUserId,
+        display_name: name,
+        username,
+        must_change_password: true,
+      },
+      { onConflict: "id" },
+    );
+    if (profileError) {
+      await rollback();
+      if (profileError.code === "23505") {
+        return fail("CONFLICT", "Username sudah dipakai. Pilih username lain.", {
+          username: ["Username sudah dipakai. Pilih username lain."],
+        });
+      }
+      throw new Error("UNKNOWN");
+    }
+    const { error: memberError } = await admin.from("memberships").insert({
+      workspace_id: workspaceId,
+      user_id: newUserId,
+      role,
+      status: "active",
+    });
+    if (memberError) {
+      await rollback();
+      throw new Error("UNKNOWN");
+    }
+    await writeAuditLog({
+      workspaceId,
+      actorUserId: ctx.user.id,
+      action: "member_account_created",
+      entityType: "membership",
+      metadata: { target_user_id: newUserId, username, role },
+    });
+    revalidatePath("/tim");
+    return ok({ userId: newUserId, username, temporaryPassword });
+  } catch (error) {
+    return failFromThrown(error);
+  }
+}
+
+/**
+ * Reset kata sandi anggota oleh owner/admin: kata sandi sementara baru
+ * ditampilkan sekali, anggota wajib menggantinya saat login berikut,
+ * sesi lama target dicabut. Target harus anggota workspace yang sama
+ * dan bukan Owner (Admin hanya member/editor/coordinator — A5 C-4).
+ */
+export async function resetMemberPassword(
+  workspaceId: string,
+  input: ResetMemberPasswordInput,
+): Promise<ActionResult<{ username: string | null; temporaryPassword: string }>> {
+  const parsed = resetMemberPasswordSchema.safeParse(input);
   if (!parsed.success) {
     return fail("VALIDATION", ERROR_MESSAGES.VALIDATION, parsed.error.flatten().fieldErrors);
   }
   try {
     const ctx = await requireMembership(workspaceId, "manageMembers");
     const rl = await checkRateLimit(
-      `invite:${workspaceId}`,
-      RATE_LIMITS.inviteMember.limit,
-      RATE_LIMITS.inviteMember.windowSeconds,
+      `reset-member:${workspaceId}`,
+      RATE_LIMITS.resetMemberPassword.limit,
+      RATE_LIMITS.resetMemberPassword.windowSeconds,
     );
     if (!rl.allowed) throw new Error("RATE_LIMITED");
-    const email = parsed.data.email.toLowerCase();
-    const admin = createAdminClient();
-    const { data: existing } = await admin
-      .from("invitations")
-      .select("id")
+    const { data: target } = await ctx.supabase
+      .from("memberships")
+      .select("role, status")
       .eq("workspace_id", workspaceId)
-      .eq("email", email)
-      .eq("status", "pending")
+      .eq("user_id", parsed.data.member_user_id)
       .maybeSingle();
-    if (existing) throw new Error("CONFLICT");
-    // S-03: anggota aktif/suspended TIDAK diundang ulang — penegakan
-    // otoritatif ada di RPC accept_invitation (cek membership lewat
-    // auth.users di SQL); di sini tidak ada join email→user_id yang
-    // andal lewat client JS, jadi undangan ganda ditolak saat diterima
-    // (VALIDATION), bukan saat dikirim.
-
-    const token = randomBytes(32).toString("hex");
-    const tokenHash = sha256Hex(token);
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-    const { data: invitation, error: insertError } = await ctx.supabase
-      .from("invitations")
-      .insert({
-        workspace_id: workspaceId,
-        email,
-        role: parsed.data.role,
-        token_hash: tokenHash,
-        status: "pending",
-        expires_at: expiresAt,
-        invited_by: ctx.user.id,
-        email_status: "pending",
-        email_attempts: 0,
-      })
-      .select("id")
-      .single();
-    if (insertError || !invitation) throw new Error("UNKNOWN");
-    const invitationId = invitation.id as string;
-
-    const { error: mailError } = await admin.auth.admin.inviteUserByEmail(email, {
-      redirectTo: `${env.appUrl()}/invite/${invitationId}`,
-      data: { invitation_id: invitationId, workspace_id: workspaceId, role: parsed.data.role },
-    });
-    if (mailError) {
-      const isRateLimit = /over_email_send_rate_limit|429/i.test(mailError.message);
-      await admin
-        .from("invitations")
-        .update({
-          email_status: "failed",
-          email_error: isRateLimit ? "rate_limit" : "send_failed",
-          email_attempts: 1,
-        })
-        .eq("id", invitationId);
-      await writeAuditLog({
-        workspaceId,
-        actorUserId: ctx.user.id,
-        action: "invitation_email_failed",
-        entityType: "invitation",
-        entityId: invitationId,
-        metadata: { email_hash: sha256Hex(email) },
-      });
-      return fail(
-        "INVITATION_EMAIL_FAILED",
-        isRateLimit
-          ? "Email undangan gagal terkirim (limit email proyek 2/jam) — coba kirim ulang nanti."
-          : ERROR_MESSAGES.INVITATION_EMAIL_FAILED,
-      );
+    if (!target) throw new Error("NOT_FOUND");
+    if ((target.role as string) === "owner") throw new Error("FORBIDDEN");
+    if (ctx.role === "admin" && !ADMIN_MANAGEABLE_ROLES.includes(target.role as Role)) {
+      throw new Error("FORBIDDEN");
     }
+    const admin = createAdminClient();
+    const temporaryPassword = generateTemporaryPassword();
+    const { error: updateError } = await admin.auth.admin.updateUserById(
+      parsed.data.member_user_id,
+      { password: temporaryPassword },
+    );
+    if (updateError) throw new Error("UNKNOWN");
     await admin
-      .from("invitations")
-      .update({ email_status: "sent", email_sent_at: new Date().toISOString(), email_attempts: 1 })
-      .eq("id", invitationId);
+      .from("profiles")
+      .update({ must_change_password: true })
+      .eq("id", parsed.data.member_user_id);
+    await admin.auth.admin.signOut(parsed.data.member_user_id, "global");
+    const { data: profile } = await admin
+      .from("profiles")
+      .select("username")
+      .eq("id", parsed.data.member_user_id)
+      .maybeSingle();
     await writeAuditLog({
       workspaceId,
       actorUserId: ctx.user.id,
-      action: "invitation_sent",
-      entityType: "invitation",
-      entityId: invitationId,
-      metadata: { role: parsed.data.role },
+      action: "member_password_reset",
+      entityType: "membership",
+      metadata: { target_user_id: parsed.data.member_user_id },
     });
-    revalidatePath("/tim");
-    return ok({ invitationId, emailStatus: "sent" });
-  } catch (error) {
-    return failFromThrown(error);
-  }
-}
-
-/**
- * Kirim ulang undangan (hanya pending). Guard kuota proyek: hitung
- * undangan yang terkirim 60 menit terakhir di SEMUA workspace — bila
- * sudah 2, tolak RATE_LIMITED (kuota proyek 2/jam, berbagi dengan reset).
- * Celah yang diakui: reset password tidak tercatat di invitations, jadi
- * kirim ulang masih bisa kena 429 Supabase — saat itu tandai failed.
- */
-export async function resendInvitation(
-  input: InvitationIdInput,
-): Promise<ActionResult<{ emailStatus: string }>> {
-  const parsed = invitationIdSchema.safeParse(input);
-  if (!parsed.success) {
-    return fail("VALIDATION", ERROR_MESSAGES.VALIDATION, parsed.error.flatten().fieldErrors);
-  }
-  try {
-    const admin = createAdminClient();
-    const { data: invitation } = await admin
-      .from("invitations")
-      .select("id, workspace_id, email, role, status, email_sent_at, email_error")
-      .eq("id", parsed.data.invitation_id)
-      .maybeSingle();
-    if (!invitation) throw new Error("NOT_FOUND");
-    await requireMembership(invitation.workspace_id as string, "manageMembers");
-    if (invitation.status !== "pending") throw new Error("VALIDATION");
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-    const { count } = await admin
-      .from("invitations")
-      .select("id", { count: "exact", head: true })
-      .eq("email_status", "sent")
-      .gte("email_sent_at", oneHourAgo);
-    if ((count ?? 0) >= 2) throw new Error("RATE_LIMITED");
-    const { error: mailError } = await admin.auth.admin.inviteUserByEmail(
-      invitation.email as string,
-      {
-        redirectTo: `${env.appUrl()}/invite/${invitation.id as string}`,
-        data: {
-          invitation_id: invitation.id as string,
-          workspace_id: invitation.workspace_id as string,
-          role: invitation.role as string,
-        },
-      },
-    );
-    if (mailError) {
-      await admin
-        .from("invitations")
-        .update({
-          email_status: "failed",
-          email_error: /over_email_send_rate_limit|429/i.test(mailError.message)
-            ? "rate_limit"
-            : "send_failed",
-          email_attempts: ((invitation as { email_attempts?: number }).email_attempts ?? 0) + 1,
-        })
-        .eq("id", invitation.id);
-      return fail("INVITATION_EMAIL_FAILED", ERROR_MESSAGES.INVITATION_EMAIL_FAILED);
-    }
-    await admin
-      .from("invitations")
-      .update({ email_status: "sent", email_sent_at: new Date().toISOString() })
-      .eq("id", invitation.id);
-    return ok({ emailStatus: "sent" });
-  } catch (error) {
-    return failFromThrown(error);
-  }
-}
-
-/** Cabut undangan (Owner/Admin; hanya pending → revoked). */
-export async function revokeInvitation(
-  input: InvitationIdInput,
-): Promise<ActionResult<{ revoked: boolean }>> {
-  const parsed = invitationIdSchema.safeParse(input);
-  if (!parsed.success) {
-    return fail("VALIDATION", ERROR_MESSAGES.VALIDATION, parsed.error.flatten().fieldErrors);
-  }
-  try {
-    const admin = createAdminClient();
-    const { data: invitation } = await admin
-      .from("invitations")
-      .select("id, workspace_id, status")
-      .eq("id", parsed.data.invitation_id)
-      .maybeSingle();
-    if (!invitation) throw new Error("NOT_FOUND");
-    const ctx = await requireMembership(invitation.workspace_id as string, "manageMembers");
-    if (invitation.status !== "pending") throw new Error("VALIDATION");
-    await admin
-      .from("invitations")
-      .update({ status: "revoked", revoked_at: new Date().toISOString() })
-      .eq("id", invitation.id);
-    await writeAuditLog({
-      workspaceId: invitation.workspace_id as string,
-      actorUserId: ctx.user.id,
-      action: "invitation_revoked",
-      entityType: "invitation",
-      entityId: invitation.id as string,
+    return ok({
+      username: (profile?.username as string | null) ?? null,
+      temporaryPassword,
     });
-    return ok({ revoked: true });
   } catch (error) {
     return failFromThrown(error);
   }

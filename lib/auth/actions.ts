@@ -11,16 +11,12 @@ import {
   type ActionResult,
 } from "@/lib/action-result";
 import {
-  acceptInviteSchema,
-  declineInvitationSchema,
   loginSchema,
   requestResetSchema,
   resendVerificationSchema,
   resetPasswordSchema,
   signUpSchema,
   verifyMfaSchema,
-  type AcceptInviteInput,
-  type DeclineInvitationInput,
   type LoginInput,
   type RequestResetInput,
   type ResendVerificationInput,
@@ -36,7 +32,8 @@ import {
   hashRateLimitValue,
   RATE_LIMITS,
 } from "@/lib/rate-limit";
-import { writeAuditLog, writePlatformAuditLog } from "@/lib/audit/write";
+import { writePlatformAuditLog } from "@/lib/audit/write";
+import { loginIdentifierToEmail } from "@/lib/auth/username";
 
 /**
  * Fallback H-5 (§7.3): bila trigger handle_new_user (0009) belum jalan,
@@ -70,11 +67,32 @@ async function ensureProfileFallback(
 }
 
 /**
- * S01 — Masuk dengan email + kata sandi (Supabase Auth).
- * Sesi cookie-based SSR; token tidak pernah ke localStorage (A5 T-7).
- * Rate limit 5 gagal/15 mnt per (IP+email); login gagal → audit
- * login_failed (email_hash saja). Pesan gagal generik (tidak membedakan
- * "email tak ada" vs "kata sandi salah").
+ * Apakah pengguna wajib mengganti kata sandi sementara (anggota baru /
+ * baru di-reset owner). Dibaca via admin client; gagal baca → false
+ * (penegakan utama tetap di layout aplikasi).
+ */
+export async function mustChangePassword(userId: string): Promise<boolean> {
+  try {
+    const admin = createAdminClient();
+    const { data } = await admin
+      .from("profiles")
+      .select("must_change_password")
+      .eq("id", userId)
+      .maybeSingle();
+    return Boolean(data?.must_change_password);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * S01 — Masuk dengan "Email atau username" + kata sandi (Supabase Auth).
+ * Owner lama memakai email; anggota tim memakai username yang dipetakan
+ * server-side ke email sintetis internal. Sesi cookie-based SSR; token
+ * tidak pernah ke localStorage (A5 T-7). Rate limit 5 gagal/15 mnt per
+ * (IP+identifier); login gagal → audit login_failed (hash saja). Pesan
+ * gagal generik (tidak membedakan "tidak terdaftar" vs "kata sandi
+ * salah", untuk email maupun username).
  */
 export async function signIn(
   input: LoginInput,
@@ -83,12 +101,14 @@ export async function signIn(
   if (!parsed.success) {
     return fail("VALIDATION", ERROR_MESSAGES.VALIDATION, parsed.error.flatten().fieldErrors);
   }
-  const { email, password } = parsed.data;
-  // S-08: kunci per (IP + email) — satu penyerang tidak bisa mengunci akun
-  // korban dari mana saja; korban dari IP lain tetap bisa masuk.
+  const { identifier, password } = parsed.data;
+  const email = loginIdentifierToEmail(identifier);
+  // S-08: kunci per (IP + identifier) — satu penyerang tidak bisa
+  // mengunci akun korban dari mana saja; korban dari IP lain tetap
+  // bisa masuk.
   const ipHash = await hashClientIp();
   const rl = await checkRateLimit(
-    `signin:${hashRateLimitValue(email.toLowerCase())}:${ipHash}`,
+    `signin:${hashRateLimitValue(identifier.trim().toLowerCase())}:${ipHash}`,
     RATE_LIMITS.signIn.limit,
     RATE_LIMITS.signIn.windowSeconds,
   );
@@ -98,14 +118,14 @@ export async function signIn(
   if (error || !data.user) {
     // S-12: login gagal DIAUDIT ke platform_audit_logs (tanpa workspace —
     // audit_logs ber-FK workspace, workspace belum diketahui saat gagal).
-    // Hanya hash email yang disimpan, bukan email mentah.
+    // Hanya hash identifier yang disimpan, bukan nilai mentah.
     await writePlatformAuditLog({
       actorUserId: null,
       action: "login_failed",
       entityType: "auth_session",
-      metadata: { email_hash: hashRateLimitValue(email.toLowerCase()) },
+      metadata: { identifier_hash: hashRateLimitValue(identifier.trim().toLowerCase()) },
     });
-    return fail("UNAUTHENTICATED", "Email atau kata sandi salah.");
+    return fail("UNAUTHENTICATED", "Email/username atau kata sandi salah.");
   }
   await ensureProfileFallback(
     data.user.id,
@@ -113,7 +133,44 @@ export async function signIn(
       data.user.email?.split("@")[0] ??
       "Pengguna",
   );
-  return ok({ redirectTo: "/dashboard" });
+  const mustChange = await mustChangePassword(data.user.id);
+  return ok({ redirectTo: mustChange ? "/ganti-kata-sandi" : "/dashboard" });
+}
+
+/**
+ * Ganti kata sandi sendiri (layar wajib ganti kata sandi sementara).
+ * Setelah berhasil flag must_change_password dibersihkan server-side
+ * via admin client (trigger 0010 melarang pengguna mengubahnya
+ * sendiri). Audit platform tanpa kata sandi.
+ */
+export async function changePassword(
+  input: ResetPasswordInput,
+): Promise<ActionResult<{ redirectTo: string }>> {
+  const parsed = resetPasswordSchema.safeParse(input);
+  if (!parsed.success) {
+    return fail("VALIDATION", ERROR_MESSAGES.VALIDATION, parsed.error.flatten().fieldErrors);
+  }
+  try {
+    const user = await requireUser();
+    const supabase = await createClient();
+    const { error } = await supabase.auth.updateUser({
+      password: parsed.data.password,
+    });
+    if (error) throw new Error("VALIDATION");
+    const admin = createAdminClient();
+    await admin
+      .from("profiles")
+      .update({ must_change_password: false })
+      .eq("id", user.id);
+    await writePlatformAuditLog({
+      actorUserId: user.id,
+      action: "password_changed",
+      entityType: "auth_session",
+    });
+    return ok({ redirectTo: "/dashboard" });
+  } catch (error) {
+    return failFromThrown(error);
+  }
 }
 
 /** Daftar Owner baru (S01) — profil dibuat trigger 0009, bukan aksi ini. */
@@ -183,7 +240,7 @@ export async function requestPasswordReset(
   if (error && /over_email_send_rate_limit|429/i.test(error.message)) {
     return fail(
       "RATE_LIMITED",
-      "Email reset berbagi kuota 2/jam dengan undangan — coba lagi setelah 1 jam.",
+      "Email reset kena limit 2/jam — coba lagi setelah 1 jam. Anggota tim: minta reset ke pemilik workspace.",
     );
   }
   return ok({ sent: true });
@@ -198,10 +255,18 @@ export async function resetPassword(
     return fail("VALIDATION", ERROR_MESSAGES.VALIDATION, parsed.error.flatten().fieldErrors);
   }
   const supabase = await createClient();
-  const { error } = await supabase.auth.updateUser({
+  const { data, error } = await supabase.auth.updateUser({
     password: parsed.data.password,
   });
   if (error) return fail("UNAUTHENTICATED", "Tautan reset tidak valid atau sudah kedaluwarsa.");
+  // Kata sandi baru terpasang — flag wajib ganti (bila ada) selesai.
+  if (data.user) {
+    const admin = createAdminClient();
+    await admin
+      .from("profiles")
+      .update({ must_change_password: false })
+      .eq("id", data.user.id);
+  }
   return ok({ redirectTo: "/login" });
 }
 
@@ -222,145 +287,6 @@ export async function resendVerificationEmail(
   const supabase = await createClient();
   await supabase.auth.resend({ type: "signup", email: parsed.data.email });
   return ok({ sent: true });
-}
-
-/**
- * S03 — Terima undangan (G3-R07, UBAH TOTAL): hanya invitation_id.
- * Sesi login ada; user.email == invitations.email (baca via admin client —
- * RLS melarang SELECT token_hash peran aplikasi); status pending;
- * expires_at > now. Di dalam: baca token_hash via admin → RPC
- * accept_invitation(token_hash, user.id) → membership aktif.
- */
-export async function acceptInvitation(
-  input: AcceptInviteInput,
-): Promise<ActionResult<{ redirectTo: string }>> {
-  const parsed = acceptInviteSchema.safeParse(input);
-  if (!parsed.success) {
-    return fail("VALIDATION", ERROR_MESSAGES.VALIDATION, parsed.error.flatten().fieldErrors);
-  }
-  try {
-    const user = await requireUser();
-    const ipHash = await hashClientIp();
-    const rl = await checkRateLimit(
-      `accept-invite:${ipHash}:${parsed.data.invitation_id}`,
-      RATE_LIMITS.acceptInvitation.limit,
-      RATE_LIMITS.acceptInvitation.windowSeconds,
-    );
-    if (!rl.allowed) throw new Error("RATE_LIMITED");
-    const admin = createAdminClient();
-    const { data: invitation, error } = await admin
-      .from("invitations")
-      .select("id, workspace_id, email, role, token_hash, status, expires_at")
-      .eq("id", parsed.data.invitation_id)
-      .maybeSingle();
-    if (error || !invitation) throw new Error("NOT_FOUND");
-    if ((invitation.email as string).toLowerCase() !== (user.email ?? "").toLowerCase()) {
-      throw new Error("FORBIDDEN");
-    }
-    if (invitation.status === "accepted") throw new Error("CONFLICT");
-    if (invitation.status !== "pending") throw new Error("VALIDATION");
-    if (new Date(invitation.expires_at as string).getTime() <= Date.now()) {
-      await admin
-        .from("invitations")
-        .update({ status: "expired" })
-        .eq("id", invitation.id);
-      throw new Error("VALIDATION");
-    }
-    const { error: rpcError } = await admin.rpc("accept_invitation", {
-      p_token_hash: invitation.token_hash as string,
-      p_user_id: user.id,
-    });
-    if (rpcError) throw new Error("VALIDATION");
-    await writeAuditLog({
-      workspaceId: invitation.workspace_id as string,
-      actorUserId: user.id,
-      action: "invitation_accepted",
-      entityType: "invitation",
-      entityId: invitation.id as string,
-      metadata: { role: invitation.role as string },
-    });
-    return ok({ redirectTo: "/dashboard" });
-  } catch (error) {
-    return failFromThrown(error);
-  }
-}
-
-/** S03 — Tolak undangan: status → declined. */
-export async function declineInvitation(
-  input: DeclineInvitationInput,
-): Promise<ActionResult<{ declined: boolean }>> {
-  const parsed = declineInvitationSchema.safeParse(input);
-  if (!parsed.success) {
-    return fail("VALIDATION", ERROR_MESSAGES.VALIDATION, parsed.error.flatten().fieldErrors);
-  }
-  try {
-    const user = await requireUser();
-    const admin = createAdminClient();
-    const { data: invitation } = await admin
-      .from("invitations")
-      .select("id, workspace_id, email, status")
-      .eq("id", parsed.data.invitation_id)
-      .maybeSingle();
-    if (!invitation) throw new Error("NOT_FOUND");
-    if ((invitation.email as string).toLowerCase() !== (user.email ?? "").toLowerCase()) {
-      throw new Error("FORBIDDEN");
-    }
-    if (invitation.status !== "pending") throw new Error("VALIDATION");
-    await admin
-      .from("invitations")
-      .update({ status: "declined", revoked_at: new Date().toISOString() })
-      .eq("id", invitation.id);
-    await writeAuditLog({
-      workspaceId: invitation.workspace_id as string,
-      actorUserId: user.id,
-      action: "invitation_declined",
-      entityType: "invitation",
-      entityId: invitation.id as string,
-    });
-    return ok({ declined: true });
-  } catch (error) {
-    return failFromThrown(error);
-  }
-}
-
-/**
- * Baca publik undangan (S03, tanpa sesi): kembalikan HANYA workspaceName,
- * role, emailMasked, status, expiresAt. TIDAK PERNAH token_hash/invited_by.
- */
-export async function getInvitationPublic(invitationId: string): Promise<
-  ActionResult<{
-    workspaceName: string;
-    role: string;
-    emailMasked: string;
-    status: string;
-    expiresAt: string;
-  }>
-> {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(invitationId)) {
-    return fail("VALIDATION", ERROR_MESSAGES.VALIDATION);
-  }
-  const admin = createAdminClient();
-  const { data: invitation } = await admin
-    .from("invitations")
-    .select("workspace_id, email, role, status, expires_at")
-    .eq("id", invitationId)
-    .maybeSingle();
-  if (!invitation) return fail("NOT_FOUND", ERROR_MESSAGES.NOT_FOUND);
-  const { data: workspace } = await admin
-    .from("workspaces")
-    .select("name")
-    .eq("id", invitation.workspace_id as string)
-    .maybeSingle();
-  const email = invitation.email as string;
-  const [local, domain] = email.split("@");
-  const emailMasked = `${local.slice(0, 2)}***@${domain ?? ""}`;
-  return ok({
-    workspaceName: (workspace?.name as string | undefined) ?? "Workspace Kadesa",
-    role: invitation.role as string,
-    emailMasked,
-    status: invitation.status as string,
-    expiresAt: invitation.expires_at as string,
-  });
 }
 
 /**
